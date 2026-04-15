@@ -1,15 +1,20 @@
-FITA: E1 E3 E2 E4 E4 E4 X $
+FITA: E1 E9 E5 E9 E2 E9 E3 E9 E7 E8 E6 X $
 
 Tabela de Simbolos:
 Linha   Codigo  Identificador       Rotulo
 ------------------------------------------------------------
-1       E1      se                  SE
-1       E3      foi                 FOI
-1       E2      sai                 SAI
-2       E4      fe                  ROTULO_VARIAVEL
-2       E4      aie                 ROTULO_VARIAVEL
-2       E4      ee                  ROTULO_VARIAVEL
-3       X       @                   ERRO_LEXICO
+1       E1      select              SELECT
+1       E9      nome                IDENTIFICADOR
+1       E5      ,                   VIRGULA
+1       E9      idade               IDENTIFICADOR
+2       E2      from                FROM
+2       E9      alunos              IDENTIFICADOR
+3       E3      where               WHERE
+3       E9      idade               IDENTIFICADOR
+3       E7      =                   IGUAL
+3       E8      18                  NUMERO
+3       E6      ;                   PONTO_E_VIRGULA
+4       X       @                   ERRO_LEXICO
 
 Erros Lexicos:
-Linha 3: '@' -> Caractere nao reconhecido pelo AFD.
+Linha 4: '@' -> Caractere nao reconhecido pelo AFD.

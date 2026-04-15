@@ -1,3 +1,4 @@
-se foi sai
-fe aie ee
+select nome,idade
+from alunos
+where idade = 18;
 @

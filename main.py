@@ -8,7 +8,7 @@ from lexico import build_default_analyzer
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Projeto 1 de Compiladores: reconhecedor lexico com AFND e AFD deterministico."
+        description="Projeto 1 de Compiladores: reconhecedor lexico para um subconjunto simples de SQL."
     )
     parser.add_argument("arquivo", help="Arquivo de entrada a ser analisado.")
     parser.add_argument(
