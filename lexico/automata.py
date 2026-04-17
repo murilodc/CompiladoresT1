@@ -4,7 +4,6 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from .regex_parser import RegexToken, to_postfix
 from .spec import TokenSpec
 
 
@@ -76,102 +75,78 @@ class _StateFactory:
         return state
 
 
-def _apply_postfix(postfix: list[RegexToken], factory: _StateFactory) -> NFA:
-    stack: list[tuple[int, int, dict[int, dict[str | None, set[int]]], set[str]]] = []
+def _empty_fragment(factory: _StateFactory) -> NFA:
+    start = factory.new()
+    end = factory.new()
+    return NFA(start_state=start, transitions={start: {}, end: {}}, accepting={end: None}, alphabet=set())
 
-    def clone_transitions(
-        transitions: dict[int, dict[str | None, set[int]]]
-    ) -> dict[int, dict[str | None, set[int]]]:
-        cloned: dict[int, dict[str | None, set[int]]] = {}
-        for state, edges in transitions.items():
-            cloned[state] = {symbol: set(targets) for symbol, targets in edges.items()}
-        return cloned
 
-    for token in postfix:
-        if token.kind in {"CHAR", "SET"}:
-            start = factory.new()
-            end = factory.new()
-            transitions: dict[int, dict[str | None, set[int]]] = {start: {}, end: {}}
-            alphabet: set[str] = set()
-            symbols = {token.value} if token.kind == "CHAR" else set(token.value)
-            for symbol in symbols:
-                transitions[start].setdefault(symbol, set()).add(end)
-                alphabet.add(symbol)
-            stack.append((start, end, transitions, alphabet))
-            continue
+def _literal_fragment(factory: _StateFactory, literal: str, case_insensitive: bool = False) -> NFA:
+    if not literal:
+        return _empty_fragment(factory)
+    states = [factory.new() for _ in range(len(literal) + 1)]
+    transitions: dict[int, dict[str | None, set[int]]] = {state: {} for state in states}
+    alphabet: set[str] = set()
+    for index, char in enumerate(literal):
+        symbols = {char}
+        if case_insensitive and char.isalpha():
+            symbols = {char.lower(), char.upper()}
+        for symbol in symbols:
+            transitions[states[index]].setdefault(symbol, set()).add(states[index + 1])
+            alphabet.add(symbol)
+    return NFA(
+        start_state=states[0],
+        transitions=transitions,
+        accepting={states[-1]: None},
+        alphabet=alphabet,
+    )
 
-        if token.kind != "OP":
-            raise ValueError("Token inesperado no postfix.")
 
-        if token.value == ".":
-            right = stack.pop()
-            left = stack.pop()
-            transitions = clone_transitions(left[2])
-            for state, edges in right[2].items():
-                transitions.setdefault(state, {})
-                for symbol, targets in edges.items():
-                    transitions[state].setdefault(symbol, set()).update(targets)
-            transitions.setdefault(left[1], {}).setdefault(EPSILON, set()).add(right[0])
-            stack.append((left[0], right[1], transitions, left[3] | right[3]))
-            continue
+def _one_or_more_set_fragment(factory: _StateFactory, symbols: set[str]) -> NFA:
+    start = factory.new()
+    accept = factory.new()
+    transitions: dict[int, dict[str | None, set[int]]] = {start: {}, accept: {}}
+    for symbol in symbols:
+        transitions[start].setdefault(symbol, set()).add(accept)
+        transitions[accept].setdefault(symbol, set()).add(accept)
+    return NFA(start_state=start, transitions=transitions, accepting={accept: None}, alphabet=set(symbols))
 
-        if token.value == "|":
-            right = stack.pop()
-            left = stack.pop()
-            start = factory.new()
-            end = factory.new()
-            transitions = clone_transitions(left[2])
-            for state, edges in right[2].items():
-                transitions.setdefault(state, {})
-                for symbol, targets in edges.items():
-                    transitions[state].setdefault(symbol, set()).update(targets)
-            transitions.setdefault(start, {}).setdefault(EPSILON, set()).update({left[0], right[0]})
-            transitions.setdefault(left[1], {}).setdefault(EPSILON, set()).add(end)
-            transitions.setdefault(right[1], {}).setdefault(EPSILON, set()).add(end)
-            transitions.setdefault(end, {})
-            stack.append((start, end, transitions, left[3] | right[3]))
-            continue
 
-        if token.value == "*":
-            fragment = stack.pop()
-            start = factory.new()
-            end = factory.new()
-            transitions = clone_transitions(fragment[2])
-            transitions.setdefault(start, {}).setdefault(EPSILON, set()).update({fragment[0], end})
-            transitions.setdefault(fragment[1], {}).setdefault(EPSILON, set()).update({fragment[0], end})
-            transitions.setdefault(end, {})
-            stack.append((start, end, transitions, set(fragment[3])))
-            continue
+def _identifier_fragment(factory: _StateFactory) -> NFA:
+    letters = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    alnum = letters | set("0123456789")
+    start = factory.new()
+    accept = factory.new()
+    transitions: dict[int, dict[str | None, set[int]]] = {start: {}, accept: {}}
+    for symbol in letters:
+        transitions[start].setdefault(symbol, set()).add(accept)
+    for symbol in alnum:
+        transitions[accept].setdefault(symbol, set()).add(accept)
+    return NFA(start_state=start, transitions=transitions, accepting={accept: None}, alphabet=alnum)
 
-        if token.value == "+":
-            fragment = stack.pop()
-            start = factory.new()
-            end = factory.new()
-            transitions = clone_transitions(fragment[2])
-            transitions.setdefault(start, {}).setdefault(EPSILON, set()).add(fragment[0])
-            transitions.setdefault(fragment[1], {}).setdefault(EPSILON, set()).update({fragment[0], end})
-            transitions.setdefault(end, {})
-            stack.append((start, end, transitions, set(fragment[3])))
-            continue
 
-        if token.value == "?":
-            fragment = stack.pop()
-            start = factory.new()
-            end = factory.new()
-            transitions = clone_transitions(fragment[2])
-            transitions.setdefault(start, {}).setdefault(EPSILON, set()).update({fragment[0], end})
-            transitions.setdefault(fragment[1], {}).setdefault(EPSILON, set()).add(end)
-            transitions.setdefault(end, {})
-            stack.append((start, end, transitions, set(fragment[3])))
-            continue
-
-        raise ValueError(f"Operador de regex nao suportado: {token.value}")
-
-    if len(stack) != 1:
-        raise ValueError("Regex invalida: pilha final inconsistente.")
-
-    start_state, end_state, transitions, alphabet = stack.pop()
-    return NFA(start_state=start_state, transitions=transitions, accepting={end_state: None}, alphabet=alphabet)
+def _fragment_for_spec(spec: TokenSpec, factory: _StateFactory) -> NFA:
+    if spec.label == "BRANCO":
+        return _one_or_more_set_fragment(factory, {" ", "\t", "\r", "\n"})
+    if spec.label == "SELECT":
+        return _literal_fragment(factory, "select", case_insensitive=True)
+    if spec.label == "FROM":
+        return _literal_fragment(factory, "from", case_insensitive=True)
+    if spec.label == "WHERE":
+        return _literal_fragment(factory, "where", case_insensitive=True)
+    if spec.label == "ASTERISCO":
+        return _literal_fragment(factory, "*")
+    if spec.label == "VIRGULA":
+        return _literal_fragment(factory, ",")
+    if spec.label == "PONTO_E_VIRGULA":
+        return _literal_fragment(factory, ";")
+    if spec.label == "IGUAL":
+        return _literal_fragment(factory, "=")
+    if spec.label == "NUMERO":
+        return _one_or_more_set_fragment(factory, set("0123456789"))
+    if spec.label == "IDENTIFICADOR":
+        return _identifier_fragment(factory)
+    raise ValueError(f"Token nao suportado sem regex: {spec.label}")
 
 
 def build_combined_nfa(specs: list[TokenSpec]) -> NFA:
@@ -180,7 +155,7 @@ def build_combined_nfa(specs: list[TokenSpec]) -> NFA:
     combined = NFA(start_state=start_state)
 
     for spec in specs:
-        fragment = _apply_postfix(to_postfix(spec.pattern), factory)
+        fragment = _fragment_for_spec(spec, factory)
         combined.transitions.setdefault(start_state, {}).setdefault(EPSILON, set()).add(fragment.start_state)
         for state, edges in fragment.transitions.items():
             combined.transitions.setdefault(state, {})
